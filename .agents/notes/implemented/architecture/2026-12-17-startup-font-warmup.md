@@ -27,7 +27,7 @@ pybridge 的 `initialize` 另有 96–140 ms 的固定开销：候选运行时�
 - 后台线程入口调用 `CoInitializeEx`（多线程单元），避免系统内部创建对象时因线程未初始化 COM 而失败。
 - 预热跑完写一行 `[Startup] font database warmed: N of M families in X ms (finished at Y ms)`；被 `stop()` 截停则不写。
 - 环境变量 `XUANHUB_DISABLE_FONT_WARMUP` 存在时不启动预热，排障时可恢复为全部在 GUI 线程展开。
-- pybridge 的运行时候选改为按需求值的 lambda 数组，命中即停；探测顺序不变。命中后每个 Python 子插件还要同步跑一次 doctor，Python 侧的耗时另见随包标准库预编译为字节码 zip和[依赖诊断读取架构名不走 WMI](../simplification/2026-12-17-doctor-machine-without-wmi.md)。
+- pybridge 的运行时候选改为按需求值的 lambda 数组，命中即停；探测顺序不变。命中后每个 Python 子插件还要同步跑一次 doctor，Python 侧的耗时另见[随包标准库预编译为字节码 zip](2026-12-17-python-stdlib-bytecode-zip.md)和[依赖诊断读取架构名不走 WMI](../simplification/2026-12-17-doctor-machine-without-wmi.md)。
 
 ## 为什么 GUI 线程必须先 stop
 

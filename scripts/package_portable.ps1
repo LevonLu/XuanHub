@@ -115,6 +115,91 @@ function Get-PackageCredentialScanText {
     return $Content
 }
 
+# 标准库预编译会移除源码，编译前与成品检查必须共用凭据规则。
+function Get-PackageCredentialRules {
+    return @(
+        @{ Name = "私钥头"; Pattern = '-----BEGIN(?: [A-Z0-9]+)? PRIVATE KEY-----' },
+        @{ Name = "AWS Access Key"; Pattern = '(?:AKIA|ASIA)[A-Z0-9]{16}' },
+        @{ Name = "GitHub Token"; Pattern = '(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{20,255})' },
+        @{ Name = "OpenAI/Anthropic Key"; Pattern = '(?:sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,})' },
+        @{ Name = "Google/Slack Token"; Pattern = '(?:AIza[0-9A-Za-z_-]{35}|xox[baprs]-[0-9A-Za-z-]{10,})' },
+        @{ Name = "JWT"; Pattern = 'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}' },
+        @{ Name = "带凭据 URL"; Pattern = 'https?://[^/\s:@]+:[^@\s/]+@' },
+        @{ Name = "本机用户目录"; Pattern = '(?i)[A-Z]:[/\\]Users[/\\][^/\\\s]+' }
+    )
+}
+
+# 预编译会删除注释、折叠字符串常量，因此既检查原始文本，也检查实际分发的字节码。
+function Get-PackageTextViolations {
+    param([string]$PackageDir, [IO.FileInfo[]]$Files)
+
+    $packageRoot = [IO.Path]::GetFullPath($PackageDir).TrimEnd('\', '/') +
+                   [IO.Path]::DirectorySeparatorChar
+    $secretPatterns = Get-PackageCredentialRules
+    foreach ($file in $Files) {
+        $relativePath = $file.FullName.Substring($packageRoot.Length)
+        $content = Get-PackageCredentialScanText -RelativePath $relativePath `
+            -Content ([IO.File]::ReadAllText($file.FullName))
+        foreach ($rule in $secretPatterns) {
+            if ($content -match $rule.Pattern) {
+                "$($rule.Name): $($file.FullName)"
+            }
+        }
+    }
+}
+
+# 随包标准库归档只允许相对路径的字节码。额外检查用户目录前缀，连不带用户名的路径也拒绝。
+function Get-PythonStdlibZipViolations {
+    param([Parameter(Mandatory = $true)][string]$ZipPath)
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $secretPatterns = Get-PackageCredentialRules
+    $userDirectoryPattern = '(?i)[A-Z]:[/\\]Users[/\\]'
+    $latin1 = [Text.Encoding]::GetEncoding(28591)
+    $violations = New-Object System.Collections.Generic.List[string]
+    $archive = [IO.Compression.ZipFile]::OpenRead($ZipPath)
+    $buffer = New-Object IO.MemoryStream
+    try {
+        foreach ($entry in $archive.Entries) {
+            if ($entry.FullName -cnotmatch '^[A-Za-z0-9_.-][A-Za-z0-9_./-]*\.pyc$' -or
+                $entry.FullName -match '(^|/)\.\.(/|$)') {
+                $violations.Add("标准库 zip 含非法条目: $($entry.FullName)")
+                continue
+            }
+            $stream = $entry.Open()
+            try {
+                $buffer.SetLength(0)
+                $stream.CopyTo($buffer)
+                $bytes = $buffer.ToArray()
+            } finally {
+                $stream.Dispose()
+            }
+            # 常量可能是 ASCII/UTF-8 或 UTF-16LE，后者检查两种字节对齐。
+            $texts = @(
+                $latin1.GetString($bytes),
+                [Text.Encoding]::Unicode.GetString($bytes)
+            )
+            if ($bytes.Length -gt 1) {
+                $texts += [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1)
+            }
+            if ($texts -match $userDirectoryPattern) {
+                $violations.Add("标准库 zip 条目嵌入本机用户目录: $($entry.FullName)")
+                continue
+            }
+            foreach ($rule in $secretPatterns) {
+                if ($texts -match $rule.Pattern) {
+                    $violations.Add("标准库 zip 条目含$($rule.Name): $($entry.FullName)")
+                    break
+                }
+            }
+        }
+    } finally {
+        $buffer.Dispose()
+        $archive.Dispose()
+    }
+    return $violations
+}
+
 # 最终发布闸门：运行时文件一律拒绝，config.json 必须与仓库内置默认配置一致；
 # 文本文件再检查高置信凭据形状和本机用户目录，避免“打包机状态”混入成品。
 function Assert-PackageSafe {
@@ -149,6 +234,12 @@ function Assert-PackageSafe {
             $violations.Add("禁止文件: $($file.FullName)")
         }
     }
+    Get-ChildItem $PackageDir -Filter "python3*.zip" -File -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            foreach ($violation in (Get-PythonStdlibZipViolations -ZipPath $_.FullName)) {
+                $violations.Add($violation)
+            }
+        }
 
     $packageConfig = Join-Path $PackageDir "config.json"
     if (-not (Test-Path $packageConfig -PathType Leaf)) {
@@ -184,30 +275,11 @@ function Assert-PackageSafe {
         ".json", ".qml", ".py", ".md", ".txt", ".ini", ".conf", ".yaml", ".yml",
         ".toml", ".ps1", ".cmake", ".xml", ".js", ".ts", ".css", ".html"
     )
-    $packageRoot = [IO.Path]::GetFullPath($PackageDir).TrimEnd('\', '/') +
-                   [IO.Path]::DirectorySeparatorChar
-    $secretPatterns = @(
-        @{ Name = "私钥头"; Pattern = '-----BEGIN(?: [A-Z0-9]+)? PRIVATE KEY-----' },
-        @{ Name = "AWS Access Key"; Pattern = '(?:AKIA|ASIA)[A-Z0-9]{16}' },
-        @{ Name = "GitHub Token"; Pattern = '(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{20,255})' },
-        @{ Name = "OpenAI/Anthropic Key"; Pattern = '(?:sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,})' },
-        @{ Name = "Google/Slack Token"; Pattern = '(?:AIza[0-9A-Za-z_-]{35}|xox[baprs]-[0-9A-Za-z-]{10,})' },
-        @{ Name = "JWT"; Pattern = 'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}' },
-        @{ Name = "带凭据 URL"; Pattern = 'https?://[^/\s:@]+:[^@\s/]+@' },
-        @{ Name = "本机用户目录"; Pattern = '(?i)[A-Z]:[/\\]Users[/\\][^/\\\s]+' }
-    )
-    foreach ($file in $packageFiles) {
-        if ($file.Length -gt 5MB -or $file.Extension.ToLowerInvariant() -notin $textExtensions) {
-            continue
-        }
-        $relativePath = $file.FullName.Substring($packageRoot.Length)
-        $content = Get-PackageCredentialScanText -RelativePath $relativePath `
-            -Content ([IO.File]::ReadAllText($file.FullName))
-        foreach ($rule in $secretPatterns) {
-            if ($content -match $rule.Pattern) {
-                $violations.Add("$($rule.Name): $($file.FullName)")
-            }
-        }
+    $textFiles = @($packageFiles | Where-Object {
+        $_.Length -le 5MB -and $_.Extension.ToLowerInvariant() -in $textExtensions
+    })
+    foreach ($violation in (Get-PackageTextViolations -PackageDir $PackageDir -Files $textFiles)) {
+        $violations.Add($violation)
     }
 
     if ($violations.Count -gt 0) {
@@ -297,6 +369,23 @@ function Assert-ZipManifestSafe {
         throw "ZIP 发布安全检查失败：`n$($detail -join "`n")"
     }
     Write-Host "        Archive gate: PASS"
+}
+
+# 只有生成器明确报告源码完整、磁盘上也没有遮蔽源码的归档时，才能退回散装布局。
+function Assert-PythonStdlibZipResult {
+    param([int]$ExitCode, [string]$ZipPath, [string]$LibDir)
+
+    if (-not (Test-Path -LiteralPath "$ZipPath.partial")) {
+        if ($ExitCode -eq 0 -and (Test-Path -LiteralPath $ZipPath -PathType Leaf)) {
+            return
+        }
+        if ($ExitCode -eq 1 -and -not (Test-Path -LiteralPath $ZipPath) -and
+            (Test-Path -LiteralPath (Join-Path $LibDir 'os.py') -PathType Leaf)) {
+            Write-Warning "stdlib zip generation failed before cleanup; keeping loose stdlib sources"
+            return
+        }
+    }
+    throw "标准库预编译或清理失败 (exit $ExitCode)，无法确认随包布局完整，停止打包"
 }
 
 # 定位本机 Python ≥3.12 安装目录（隔离 worker 运行时下限）：
@@ -564,14 +653,13 @@ if ($PythonStrategy -ne "Bundle") {
             Write-Host "        Removed stale $($_.Name)"
         }
 }
-# 清掉旧版本 Embedded 策略（已移除）可能留下的产物
-foreach ($f in @("python313.zip", "python313._pth")) {
-    $p = Join-Path $DistDir $f
-    if (Test-Path $p) {
-        Remove-Item $p -Force -ErrorAction SilentlyContinue
-        Write-Host "        Removed stale $f"
+# 只清理 staging 根目录。旧归档会抢在 Lib 前被解释器加载，None 也不能带入更新清单。
+Get-ChildItem -LiteralPath $DistDir -File -Force -Filter 'python3*' |
+    Where-Object { $_.Name -match '^python3[0-9]+(?:\.zip(?:\.partial)?|\._pth)$' } |
+    ForEach-Object {
+        Remove-Item -LiteralPath $_.FullName -Force
+        Write-Host "        Removed stale $($_.Name)"
     }
-}
 # 内嵌解释器架构已移除；手动对旧 dist 打包时也不能把后端 DLL 带进成品。
 $oldBackend = Join-Path $DistDir "pybackend.dll"
 if (Test-Path $oldBackend) {
@@ -642,6 +730,13 @@ if ($PythonStrategy -eq "Bundle") {
             }
         }
 
+        # 在首次运行随包解释器之前检查源码。第三方依赖随后复制，仍由最终发布检查覆盖。
+        $stdlibFiles = @(Get-ChildItem -LiteralPath $dstLib -Recurse -Force -File -Filter '*.py')
+        $sourceViolations = @(Get-PackageTextViolations -PackageDir $DistDir -Files $stdlibFiles)
+        if ($sourceViolations.Count) {
+            throw "标准库源码发布安全检查失败：`n$($sourceViolations -join "`n")"
+        }
+
         # DLLs/：编译扩展模块与其依赖 DLL（.pyd 的依赖经 LOAD_WITH_ALTERED_SEARCH_PATH
         # 在同目录解析，整目录搬运即可）
         $pythonDlls = Join-Path $pythonHome "DLLs"
@@ -697,11 +792,33 @@ if ($PythonStrategy -eq "Bundle") {
                 }
             }
         }
+
+        # 标准库预编译：用随包解释器把 Lib 下的标准库源码编成 pythonXY.zip（仅字节码、
+        # 相对归档名，不嵌入打包机目录），再删除已编入的散装源码。解释器把该 zip
+        # 排在 Lib/ 之前，worker、doctor 与子任务进程启动时直接加载字节码，不必每次
+        # 重新编译标准库。site-packages 保持目录形式；未能编译的源码由脚本原样保留。
+        # 仅在生成器确认源码完整时允许退回。发布归档后清理失败必须终止打包。
+        $bundledPython = Join-Path $DistDir "python.exe"
+        if (Test-Path $bundledPython -PathType Leaf) {
+            # 先收齐输出再取首行：`| Select-Object -First 1` 会在首行到达时终止管道，
+            # 刚复制出来的 python.exe 退出慢时进程被提前结束，$LASTEXITCODE 变成 -1。
+            $zipNameLines = @(& $bundledPython -I -B -c "import sys; print('python%d%d.zip' % sys.version_info[:2])")
+            $zipName = if ($zipNameLines.Count -gt 0) { "$($zipNameLines[0])".Trim() } else { "" }
+            if ($LASTEXITCODE -ne 0 -or $zipName -notmatch '^python3\d+\.zip$') {
+                Write-Warning "bundled python.exe failed to report its stdlib zip name; keeping loose stdlib sources"
+            } else {
+                $stdlibZip = Join-Path $DistDir $zipName
+                & $bundledPython -I -B (Join-Path $PSScriptRoot "build_python_stdlib_zip.py") `
+                    $dstLib $stdlibZip
+                Assert-PythonStdlibZipResult -ExitCode $LASTEXITCODE -ZipPath $stdlibZip -LibDir $dstLib
+            }
+        }
     }
 }
 
-# site-packages 由打包机复制时可能携带现成 pyc；它们会嵌入打包机的绝对路径。
-# 发布包统一只保留源码/扩展模块，让目标机按需生成自己的缓存。
+# 散装字节码由目标机按需生成：site-packages 复制时可能携带现成 pyc，它们会嵌入
+# 打包机的绝对路径。随包标准库的 pythonXY.zip 是唯一例外——它由上面的步骤用相对
+# 归档名现场生成，并在 Assert-PackageSafe 中逐条目校验。
 $bytecodeFiles = @(
     Get-ChildItem $DistDir -Recurse -File -Force -ErrorAction SilentlyContinue |
         Where-Object { $_.Extension -in @(".pyc", ".pyo") }

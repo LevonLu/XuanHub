@@ -24,7 +24,7 @@ Status: implemented
 
 ## Verification
 
-- `tests/PortablePackageSafetyTest.ps1` 从脚本 AST 加载实际 `Assert-PackageSafe` 及其依赖函数，不执行复制、删除或压缩主流程。
+- `tests/PortablePackageSafetyTest.ps1` 从脚本 AST 加载实际 `Assert-PackageSafe` 及其依赖函数，另在独立临时目录执行 `None` 打包流程。
 - 使用 PowerShell 5.1 执行回归通过：指定路径的公开常量和 CRLF 文件通过；相同常量放在其他路径、真实私钥、同文件追加私钥或令牌、常量行额外内容均被拒绝。
 - 回归通过 `xuanhub_portable_package_safety_tests` 接入 CTest。实际便携打包继续执行 staging 与最终 ZIP 门禁。
 
@@ -33,3 +33,4 @@ Status: implemented
 - **收益**：允许分发所需的 cryptography 源码，同时保持原来的私钥头、令牌、本机路径等规则；没有跳过任何完整文件或目录。
 - **代价**：该例外依赖第三方源码的具体公开常量写法；依赖升级后可能再次触发安全检查，需要人工核对。
 - **边界**：仅处理已核对的公开标记，不证明第三方依赖无其他安全问题；所有其他发布安全检查保持原有要求。
+- **相关**：标准库编译前的源码检查和 `Assert-PackageSafe` 对字节码 zip 的逐条目检查共用 `Get-PackageCredentialRules`，详见 [随包标准库预编译为单个字节码 zip](../architecture/2026-12-17-python-stdlib-bytecode-zip.md)。

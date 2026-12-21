@@ -265,6 +265,7 @@ v0.5.0 为宿主一键更新基线，发布验证记录在 `docs/releases/v0.5.0
 - Python 桥接：`plugins/pybridge/PyBridgePlugin.{h,cpp}`（发现/运行时）、`PyWorkerViewModel.{h,cpp}`（异步 IPC 代理）、`plugins_py/bridge_worker.py`（隔离执行器）、`lib/barplugin/ProcessReaper.{h,cpp}`（跨 DLL 进程回收）
 - Python 子插件契约：`plugins_py/README.md`；示例 `hello/`（参考样例）、`intime/`（定时提醒）、`agent_usage/`（Token Usage）
 - 开发者 CLI：`scripts/xuanhub_plugin.py`；测试入口：`tests/` 与顶层 `CMakeLists.txt`
+- 构建与打包工具：`scripts/deploy_qt.ps1`（手动部署）、`scripts/package_portable.ps1` + `scripts/build_python_stdlib_zip.py`（便携包与标准库字节码 zip）
 
 ## 11. 重要改动的决策笔记
 

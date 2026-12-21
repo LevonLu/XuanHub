@@ -6,7 +6,7 @@ Status: implemented
 
 `dependency_doctor.py` 用 `platform.machine()` 取机器架构，判断 Python 运行时是不是 x64。CPython 3.13 在 Windows 上这个调用先做一次 WMI 查询（`SELECT Architecture FROM CPU`），查询抛 `OSError` 才读环境变量。随包解释器实测（15 次取中位数）：进程里只做 `import platform; platform.machine()` 是 99.5 ms，只读环境变量是 46.1 ms，差 53 ms。
 
-这段等待落在宿主的 GUI 线程上。doctor 由 `PythonDependencyDoctor::run` 在加载每个声明了依赖的 Python 子插件时同步调用（`QProcess` 加 `waitForFinished`），每次都是新进程，`platform.uname()` 的进程内缓存帮不上忙。它是[启动关键路径](../architecture/2026-12-17-startup-font-warmup.md)上 Python 侧耗时的一部分，同一流程里的标准库导入耗时见随包标准库预编译为字节码 zip。
+这段等待落在宿主的 GUI 线程上。doctor 由 `PythonDependencyDoctor::run` 在加载每个声明了依赖的 Python 子插件时同步调用（`QProcess` 加 `waitForFinished`），每次都是新进程，`platform.uname()` 的进程内缓存帮不上忙。它是[启动关键路径](../architecture/2026-12-17-startup-font-warmup.md)上 Python 侧耗时的一部分，同一流程里的标准库导入耗时见[随包标准库预编译为字节码 zip](../architecture/2026-12-17-python-stdlib-bytecode-zip.md)。
 
 ## Decision
 

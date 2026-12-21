@@ -708,6 +708,12 @@ if(Python_Interpreter_FOUND)
     set_tests_properties(xuanhub_settings_presentation_tests PROPERTIES
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         TIMEOUT 40)
+    add_test(NAME xuanhub_python_stdlib_zip_tests
+        COMMAND "${Python_EXECUTABLE}" -B -m unittest discover
+            -s tests -p test_build_python_stdlib_zip.py -v)
+    set_tests_properties(xuanhub_python_stdlib_zip_tests PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        TIMEOUT 60)
     set_tests_properties(xuanhub_plugin_cli_tests PROPERTIES
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         ENVIRONMENT "PYTHONUTF8=1;XUANHUB_PLUGIN_CONTRACT_PROBE=$<TARGET_FILE:xuanhub_plugin_contract_probe>")
