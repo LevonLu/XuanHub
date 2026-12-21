@@ -272,6 +272,26 @@ add_custom_command(TARGET xuanhub_popup_service_tests POST_BUILD
 )
 add_test(NAME xuanhub_popup_service_tests COMMAND xuanhub_popup_service_tests)
 
+# 字体库预热用的是 Qt 公开 API，在后台线程展开全部字体族；两个子进程分别按
+# “后台预热”和“GUI 线程展开”取快照并比对，守住“预热不改变字体库内容”。
+# 必须跑在真实的 windows 平台插件（DirectWrite 字体库）上，所以放进主程序 dist 目录。
+add_executable(xuanhub_font_warmup_tests
+    FontDatabaseWarmupTest.cpp
+    ${CMAKE_SOURCE_DIR}/app/src/FontDatabaseWarmer.cpp
+)
+set_target_properties(xuanhub_font_warmup_tests PROPERTIES AUTOMOC ON)
+set_target_properties(xuanhub_font_warmup_tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${XUANHUB_BIN_DIR}")
+target_include_directories(xuanhub_font_warmup_tests PRIVATE ${CMAKE_SOURCE_DIR}/app/src)
+target_compile_definitions(xuanhub_font_warmup_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(xuanhub_font_warmup_tests PRIVATE Qt6::Core Qt6::Gui Qt6::Test ole32)
+add_dependencies(xuanhub_font_warmup_tests XuanHub)
+add_test(NAME xuanhub_font_warmup_tests COMMAND xuanhub_font_warmup_tests)
+set_tests_properties(xuanhub_font_warmup_tests PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=windows"
+    RUN_SERIAL TRUE
+    TIMEOUT 180)
+
 add_executable(xuanhub_responsive_layout_tests
     ResponsiveLayoutEngineTest.cpp
     ${CMAKE_SOURCE_DIR}/app/src/ResponsiveLayoutEngine.h

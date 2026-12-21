@@ -7,6 +7,7 @@
 #include <QIcon>
 #include <QTextStream>
 #include <QDateTime>
+#include <QFontDatabase>
 #include <QLockFile>
 #include <QAbstractNativeEventFilter>
 #include <QAbstractEventDispatcher>
@@ -22,6 +23,7 @@
 #include "BarWindow.h"
 #include "ConfigHotReloader.h"
 #include "ConfigService.h"
+#include "FontDatabaseWarmer.h"
 #include "PluginManager.h"
 #include "PluginActionRegistry.h"
 #include "PluginListModel.h"
@@ -31,6 +33,7 @@
 #include "ThemeRegistry.h"
 #include "TrayIcon.h"
 #include "LocaleManager.h"
+#include "ProcessClock.h"
 #include "barplugin/EventBus.h"
 
 // ── 日志系统 ──────────────────────────────────────────────
@@ -91,8 +94,12 @@ private:
     QPointer<BarWindow> m_window;
 };
 
+// ── 启动耗时 ──────────────────────────────────────────────
+// 统一时钟见 ProcessClock.h
+
 // ── main ──────────────────────────────────────────────────
 int main(int argc, char* argv[]) {
+    const qint64 startupEntryMs = processElapsedMs();
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
         Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
 
@@ -118,6 +125,12 @@ int main(int argc, char* argv[]) {
     uiFont.setFamilies({QStringLiteral("Segoe UI"), QStringLiteral("Microsoft YaHei UI")});
     uiFont.setPointSize(10);
     app.setFont(uiFont);
+    const qint64 startupAppMs = processElapsedMs();
+
+    // 字体库预热：声明在 app 之后，析构先于 app（线程会先被停下并 join）。
+    // 越早启动，越能与后面的插件加载、QML 加载重叠。
+    FontDatabaseWarmer fontWarmer;
+    fontWarmer.start(QFontDatabase::families(), uiFont.families());
 
     const QString exeDir = QCoreApplication::applicationDirPath();
     if (AppUpdateService::handlePendingUpdate(exeDir)) return 0;
@@ -193,6 +206,9 @@ int main(int argc, char* argv[]) {
     PluginManager pm(&bus, configDir, std::move(pluginHostEnvironment));
     pm.loadFrom(QDir(exeDir).absoluteFilePath(QStringLiteral("plugins")),
                 config.pluginEntries());
+    const qint64 startupPluginsMs = processElapsedMs();
+    // 下面创建 QML 视图，GUI 线程即将首次使用字体库：先让预热线程退出，避免争抢字体库互斥锁
+    fontWarmer.stop();
     PluginActionRegistry pluginActions(&pm, &locale);
     tray.setPluginActions(&pluginActions);
 
@@ -204,6 +220,15 @@ int main(int argc, char* argv[]) {
     window.create();
     window.setupBar();
     window.show();
+    const qint64 startupShownMs = processElapsedMs();
+    // 首帧真正上屏后才输出；各数值均为自进程创建起的累计毫秒数。
+    QObject::connect(&window, &QQuickWindow::frameSwapped, &window,
+        [startupEntryMs, startupAppMs, startupPluginsMs, startupShownMs] {
+            qInfo().noquote() << QStringLiteral(
+                "[Startup] first frame at %1 ms (main %2, qApp %3, plugins %4, shown %5)")
+                .arg(processElapsedMs()).arg(startupEntryMs).arg(startupAppMs)
+                .arg(startupPluginsMs).arg(startupShownMs);
+        }, static_cast<Qt::ConnectionType>(Qt::SingleShotConnection));
 
     // 配置热重载（M7）：文件监听自动触发（plugins 段未变则跳过插件重载），
     // 托盘 "重新加载配置" 手动触发走 forceReload（全量重建实例，同路径 DLL 更新须重启）

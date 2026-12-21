@@ -11,6 +11,9 @@ qt_add_executable(XuanHub WIN32
     src/AppBarWin32.h
     src/AppBarWin32.cpp
 
+    src/FontDatabaseWarmer.h
+    src/FontDatabaseWarmer.cpp
+
     src/WorkAreaGuard.h
     src/WorkAreaGuard.cpp
 
@@ -169,6 +172,7 @@ target_link_libraries(XuanHub PRIVATE
     user32               # SetWindowPos / 工作区
     gdi32
     crypt32              # Windows DPAPI（插件 API Key 密钥库）
+    ole32                # 字体库预热线程的 CoInitializeEx
     bcrypt               # .xuanplugin ECDSA P-256 发布者签名校验
 )
 

@@ -40,6 +40,8 @@ pixi run build-debug                  # 配置并构建 Debug
 **代理执行约定**：配置和编译优先使用 `pixi run build` / `pixi run build-debug`，不要直接调用宿主环境里的 CMake、MSBuild 或自行拼接 Visual Studio 环境。pixi 是本仓库的统一构建入口，可避免 PATH、工具版本和开发机环境差异；只有排查 pixi 任务本身或执行其未覆盖的精确诊断目标时，才直接调用底层工具，并在结果中说明原因。
 
 - 运行时输出统一在 **`build/default/dist/<CONFIG>/`**：`XuanHub.exe`、`barplugin.dll`、`plugins/<id>/<id>.dll + <Id>.qml + metadata.json`（根目录由顶层 `XUANHUB_BIN_DIR` 定义）。pybridge 额外同步 `plugins_py/` 整树（含 `bridge_worker.py`），不再产出或加载 `pybackend.dll`。
+- **启动耗时日志**：首帧上屏后写一行 `[Startup] first frame at N ms (main A, qApp B, plugins C, shown D)`，数值均为自进程创建起的累计毫秒数（main 之前的加载器与静态初始化、QApplication、插件与子插件加载、窗口创建与 show、首帧）。调启动性能时先看这一行定位是哪一段变慢。
+- **字体库预热**：Qt 首次文字排版解析回退字体会把系统里每个字体族都展开一遍，字体多的机器上 GUI 线程要同步等数百毫秒。`app/src/FontDatabaseWarmer` 在 QApplication 构造后启动一个后台线程，用线程安全的 `QFontDatabase::styles()` 逐族展开，与插件加载并行。GUI 线程创建 QML 视图之前**必须**调用 `stop()`：字体库互斥锁不保证先来先得，不停止时 GUI 线程会一直等到预热结束。展开的数据不变，渲染结果与未预热一致（`xuanhub_font_warmup_tests` 用两个子进程分别按两种方式展开，比对字体库快照和同一份中英文/标点/表情样本文本的逐像素渲染结果）。预热跑完会写一行 `[Startup] font database warmed: …`，被 `stop()` 截停则不写。排障时设 `XUANHUB_DISABLE_FONT_WARMUP=1` 恢复全部在 GUI 线程展开。
 - **注意**：根 `config/config.json` 是开发示例，CMake 不自动拷贝，需手动复制到 dist（或 `pixi run setup-config`）；没有时退用 `%APPDATA%/XuanHub/config.json`（首运行从 qrc 播种）。
 - 运行：直接执行 `build/default/dist/Release/XuanHub.exe`。普通模式的日志写 `%APPDATA%/XuanHub/xuanhub.log`、单实例锁写 `%TEMP%/XuanHub.lock`；exe 同目录存在 `portable` 标记时，配置、密钥库、日志和锁均改放 exe 同目录。日志每次启动 Truncate，同时输出到 `OutputDebugString`。
 
