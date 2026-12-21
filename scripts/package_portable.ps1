@@ -525,6 +525,9 @@ $stageCopyArgs = @(
            (Join-Path $SourceDistDir "plugins_py\tests"),
     "/XF", "config.json", "secrets.json", "XuanHub.lock", "xuanhub.log", "portable",
             "app-update-state.json", ".xuanhub-update.json", "update-manifest.json",
+            # 开发期专用可执行文件只在构建目录使用：测试、契约探针与实验宿主不随包分发。
+            # xuanhub_qml_smoke.exe 保留——CLI `run` 支持从便携包目录查找 QML Smoke 运行器。
+            "xuanhub_*_tests.exe", "xuanhub_plugin_contract_probe.exe", "XuanHubPluginHost.exe",
             "*.pyc", "*.pyo", "*.pdb", "*.log", "*.db", "*.sqlite", "*.sqlite3",
             "*.dmp", "*.dump", "*.trace", "*.pem", "*.key", "*.p12", "*.pfx",
     "/NJH", "/NJS", "/NDL", "/NFL"
@@ -749,8 +752,12 @@ if ($PythonStrategy -eq "Bundle") {
                 $pythonDlls,
                 $dstDlls,
                 "/E",
+                # _test*.pyd/_ctypes_test 只供 CPython 自测使用（Lib/test 已排除）；*.ico 与
+                # python_lib.cat 是安装程序资源；tcl86t/tk86t/_tkinter 缺少 tcl/ 脚本库，
+                # 随包本来就无法初始化 Tcl。
                 "/XD", "__pycache__",
-                "/XF", "*.pyc",
+                "/XF", "*.pyc", "_test*.pyd", "_ctypes_test.pyd", "*.ico", "python_lib.cat",
+                    "tcl*.dll", "tk*.dll", "_tkinter.pyd",
                 "/NJH", "/NJS",
                 "/NDL", "/NFL", "/NP"
             )
@@ -876,7 +883,11 @@ if (-not $NoPrune) {
         "Qt6QuickControls2Imagine.dll", "Qt6QuickControls2Imagine.qml",
         "Qt6QuickControls2Material.dll", "Qt6QuickControls2Material.qml",
         "Qt6QuickControls2Universal.dll", "Qt6QuickControls2Universal.qml",
-        "Qt6QuickControls2WindowsStyleImpl.dll"
+        "Qt6QuickControls2WindowsStyleImpl.dll",
+        # 上述样式的实现库同样无人引用（PE 导入表闭包内不可达）
+        "Qt6QuickControls2ImagineStyleImpl.dll",
+        "Qt6QuickControls2MaterialStyleImpl.dll",
+        "Qt6QuickControls2UniversalStyleImpl.dll"
     )
     foreach ($style in $unusedStyles) {
         $stylePath = Join-Path $DistDir $style
@@ -885,6 +896,32 @@ if (-not $NoPrune) {
             Write-Host "        - $style"
             $pruned++
         }
+    }
+
+    # 运行时用不到、但 windeployqt 默认部署或旧版本部署遗留的文件。
+    # windeployqt 只增不删，所以这里按文件名兜底，手动部署过的 dist 也能打干净。
+    #   opengl32sw.dll / dxcompiler.dll / dxil.dll：Qt Quick 默认走 D3D11，软件 OpenGL
+    #       光栅器（只有桌面 OpenGL 路径才加载）与 D3D12 着色器编译器都用不到
+    #       （D3Dcompiler_47.dll 必须保留）。
+    #   Qt6Quick3DUtils.dll：仅 Qt Quick 3D 使用。
+    $unusedRuntimeFiles = @(
+        "opengl32sw.dll", "dxcompiler.dll", "dxil.dll", "Qt6Quick3DUtils.dll"
+    )
+    foreach ($file in $unusedRuntimeFiles) {
+        $filePath = Join-Path $DistDir $file
+        if (Test-Path $filePath) {
+            Remove-Item $filePath -Force -ErrorAction SilentlyContinue
+            Write-Host "        - $file"
+            $pruned++
+        }
+    }
+
+    # 应用固定使用 FluentWinUI3 样式，不加载 Qt Quick 原生样式模块。
+    $nativeStyleDir = Join-Path $DistDir "qml\QtQuick\NativeStyle"
+    if (Test-Path $nativeStyleDir) {
+        Remove-Item $nativeStyleDir -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "        - qml/QtQuick/NativeStyle/"
+        $pruned++
     }
 
     # 裁剪未使用的样式目录，保留主样式、回退和共享实现。

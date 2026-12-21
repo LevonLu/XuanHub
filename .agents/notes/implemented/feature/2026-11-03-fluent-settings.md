@@ -12,7 +12,7 @@ Status: implemented
 使用 Qt 6.9.3 自带 FluentWinUI3，并让现有 Ui 控件封装保留业务接口、采用 Qt 自带视觉与交互。
 按 WinUI 的左导航、分组设置卡片、适量强调色组织外观和通用页，插件保留列表与详情。
 应用明暗模式同步到 Qt colorScheme，完整传递 palette（含 accent）到弹层。
-保留草稿、应用、保存、懒加载与关闭释放机制；便携包保留 FluentWinUI3、Fusion、Basic 和共享实现。
+保留草稿、应用、保存、懒加载与关闭释放机制；便携包保留 FluentWinUI3、Fusion、Basic 和共享实现（裁剪掉的其他样式见 [便携包裁剪运行时用不到的文件](../process/2026-12-17-portable-package-trim.md)）。
 
 内置配色集合与兼容边界见[三套 WinUI 配色](../../implemented/simplification/2026-11-03-winui-theme-selection.md)，本篇的控件与窗口契约继续有效。
 外观页的[菜单图标选择](2026-11-03-menu-icon-selection.md)沿用本篇的控件色板与显式保存事务。

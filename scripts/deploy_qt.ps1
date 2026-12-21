@@ -35,7 +35,18 @@ $exe = Join-Path $BuildDir "dist/$Config/XuanHub.exe"
 if (-not (Test-Path $exe)) { throw "找不到 $exe，请先构建（pixi run build）" }
 
 # --qmldir 不可少：不带它 windeployqt 不扫描 QML import，会漏 QML 插件 DLL
+# 裁剪参数与 app/CMakeLists.txt 的 POST_BUILD 保持一致（软件 OpenGL 光栅器、DXC、Qt 翻译）。
 $mode = "--release"
 if ($Config -eq "Debug") { $mode = "--debug" }
-& $windeployqt $mode --qmldir app/qml $exe
+& $windeployqt $mode --qmldir app/qml --no-opengl-sw --no-system-dxc-compiler --no-translations $exe
 if ($LASTEXITCODE -ne 0) { throw "windeployqt 失败（exit $LASTEXITCODE）" }
+
+# windeployqt 只增不删：清掉旧版本部署留下、现已不再使用的文件。
+$distDir = Split-Path $exe -Parent
+foreach ($stale in @("opengl32sw.dll", "dxcompiler.dll", "dxil.dll")) {
+    $stalePath = Join-Path $distDir $stale
+    if (Test-Path $stalePath) {
+        Remove-Item -LiteralPath $stalePath -Force
+        Write-Host "        - $stale"
+    }
+}

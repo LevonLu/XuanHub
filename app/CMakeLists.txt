@@ -241,9 +241,19 @@ else()
     endforeach()
     find_program(WINDEPLOYQT_EXE NAMES windeployqt HINTS ${_windeployqt_hints} NO_CACHE)
 endif()
+# 每次 XuanHub 重新链接都会执行，所以同时裁掉运行时用不到的大文件（Qt Quick 在 Windows 默认走 D3D11）：
+#   --no-opengl-sw        软件 OpenGL 光栅器（19.7 MB）。只有桌面 OpenGL 路径才会加载它
+#                         （QSG_RHI_BACKEND=opengl，或 QT_OPENGL=software）。
+#   --no-system-dxc-compiler  DXC（dxcompiler.dll + dxil.dll，15.1 MB）只有 D3D12 后端
+#                         运行时编译着色器才加载，由 Qt6Gui.dll 动态取用。
+#   --no-translations     Qt 自带翻译不使用（打包脚本原本也会删除）。
+# D3Dcompiler_47.dll 必须保留：D3D11 后端运行时编译 HLSL 着色器依赖它。
 if(WINDEPLOYQT_EXE)
     add_custom_command(TARGET XuanHub POST_BUILD
         COMMAND "${WINDEPLOYQT_EXE}" "$<IF:$<CONFIG:Debug>,--debug,--release>"
+                --no-opengl-sw
+                --no-system-dxc-compiler
+                --no-translations
                 --qmldir "${CMAKE_SOURCE_DIR}/app/qml"
                 --qmldir "${CMAKE_SOURCE_DIR}/plugins"
                 --qmldir "${CMAKE_SOURCE_DIR}/plugins_py"

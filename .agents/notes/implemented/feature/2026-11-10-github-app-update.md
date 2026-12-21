@@ -35,7 +35,7 @@ Status: implemented
 - 真实 ZIP 验证路径穿越、链接、重复路径、大小写碰撞、错误哈希和版本；本地修改与受保护目录在退出前拒绝。
 - 独立 Windows 进程覆盖握手、等待父进程、成功更新、文件占用回滚、新版启动失败及其子进程清理、离线日志恢复；配置、密钥和第三方文件保留。
 - 真实 QML 卡片验证检查、确认、取消、忽略和错误重试；使用窗口级 `waitForPolish` 等待 Flow 及子布局，避免点击尚未完成布局的控件。
-- 全新便携打包通过 staging 与 ZIP 安全门禁；从 ZIP 校验全部清单并解压后，实际宿主在 offscreen 环境完成主 QML 启动回执，在该次实施验收时访问 GitHub，报告当时正式版本为 `0.4.4`，随后正常退出。Bundle Python 的第三方导入与隔离 hello Worker 生命周期通过。
+- 全新便携打包通过 staging 与 ZIP 安全门禁（裁剪项与清单差异见 [便携包裁剪运行时用不到的文件](../process/2026-12-17-portable-package-trim.md)）；从 ZIP 校验全部清单并解压后，实际宿主在 offscreen 环境完成主 QML 启动回执，在该次实施验收时访问 GitHub，报告当时正式版本为 `0.4.4`，随后正常退出。Bundle Python 的第三方导入与隔离 hello Worker 生命周期通过。
 
 ## Consequences
 
