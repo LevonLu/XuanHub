@@ -9,6 +9,7 @@ add_library(pybridge MODULE
     PythonDependencySpec.cpp
     PythonDependencyDoctor.h
     PythonDependencyDoctor.cpp
+    PythonRuntimeProbe.h
     PyWorkerViewModel.h
     PyWorkerViewModel.cpp
 )

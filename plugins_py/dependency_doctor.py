@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.metadata
 import importlib.util
 import json
+import os
 import platform
 import re
 import struct
@@ -99,10 +100,19 @@ def _native_issues(name: str, distribution: importlib.metadata.Distribution) -> 
     return []
 
 
+def _machine() -> str:
+    # platform.machine() 在 Windows 上要走一次 WMI 查询（约 50 ms）。x64/ARM64 机器上它
+    # 返回的正是这两个环境变量之一（非原生进程由 ARCHITEW6432 报告原生架构），
+    # 所以先读环境变量，仅在为空时回退，结果与 platform.machine() 相同。
+    native = os.environ.get("PROCESSOR_ARCHITEW6432", "")
+    current = os.environ.get("PROCESSOR_ARCHITECTURE", "")
+    return native or current or platform.machine()
+
+
 def diagnose(payload: dict[str, Any]) -> dict[str, Any]:
     runtime_version = platform.python_version()
     pointer_bits = struct.calcsize("P") * 8
-    machine = platform.machine() or "unknown"
+    machine = _machine() or "unknown"
     issues: list[dict[str, Any]] = []
 
     version_constraint = str(payload.get("version", ">=3.12"))

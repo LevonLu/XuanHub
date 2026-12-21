@@ -8,6 +8,7 @@
 #include "PyWorkerViewModel.h"
 #include "PythonDependencyDoctor.h"
 #include "PythonDependencySpec.h"
+#include "PythonRuntimeProbe.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -29,6 +30,9 @@
 #include "barplugin/PluginPathValidator.h"
 #include "barplugin/ProcessReaper.h"
 
+#include <functional>
+#include <utility>
+
 namespace {
 // 运行时探测结果放 qApp 动态属性：pybridge.dll 热重载会被 unload，文件静态变量会复位。
 QCoreApplication* hostApp() { return QCoreApplication::instance(); }
@@ -48,34 +52,6 @@ void setPyExecutable(const QString& executable) {
 
 bool pyNotified() { return hostApp() && hostApp()->property("xuanhub.pyNotified").toBool(); }
 void setPyNotified() { if (hostApp()) hostApp()->setProperty("xuanhub.pyNotified", true); }
-
-int pythonMinorVersion(const QString& home) {
-    if (home.isEmpty()) return -1;
-    const QRegularExpression pattern(QStringLiteral("^python3(\\d+)\\.dll$"),
-                                     QRegularExpression::CaseInsensitiveOption);
-    const QDir directory(home);
-    for (const QString& file : directory.entryList({QStringLiteral("python3*.dll")}, QDir::Files)) {
-        const auto match = pattern.match(file);
-        if (match.hasMatch()) return match.captured(1).toInt();
-    }
-    return -1;
-}
-
-QString pythonExecutableAt(const QString& home) {
-    const QDir directory(home);
-    for (const QString& name : {QStringLiteral("python.exe"), QStringLiteral("python3.exe")}) {
-        const QString candidate = directory.absoluteFilePath(name);
-        if (QFileInfo(candidate).isFile()) return candidate;
-    }
-    return {};
-}
-
-// worker 直接运行 python.exe，因此除标准库地标外还必须有可执行解释器。
-bool hasRuntime(const QString& home) {
-    return pythonMinorVersion(home) >= 12
-        && QDir(home).exists(QStringLiteral("Lib/os.py"))
-        && !pythonExecutableAt(home).isEmpty();
-}
 
 QString registryPythonHome() {
     const HKEY roots[] = {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
@@ -499,20 +475,22 @@ xuanhub::PluginInitResult PyBridgePlugin::initialize(const xuanhub::PluginContex
             qWarning() << "[PyBridge] XUANHUB_DISABLE_PYTHON set, python force-disabled";
         } else {
             const QString exeDir = QCoreApplication::applicationDirPath();
-            struct Candidate { QString home; const char* source; };
-            const Candidate candidates[] = {
-                {exeDir, "bundled"},
-                {qEnvironmentVariable("PYTHONHOME"), "env"},
-                {QStringLiteral(XUANHUB_PYTHON_HOME), "fallback"},
-                {registryPythonHome(), "registry"},
-                {pyLauncherHome(), "py-launcher"},
-                {pathPythonHome(), "PATH"},
+            // 候选必须按需求值：py 启动器探测会同步起一个子进程（约 100 ms），
+            // 写成预先填好的数组会让它在已有可用运行时的情况下也照样执行。
+            const std::pair<std::function<QString()>, const char*> candidates[] = {
+                {[exeDir] { return exeDir; }, "bundled"},
+                {[] { return qEnvironmentVariable("PYTHONHOME"); }, "env"},
+                {[] { return QStringLiteral(XUANHUB_PYTHON_HOME); }, "fallback"},
+                {[] { return registryPythonHome(); }, "registry"},
+                {[] { return pyLauncherHome(); }, "py-launcher"},
+                {[] { return pathPythonHome(); }, "PATH"},
             };
             for (const auto& candidate : candidates) {
-                if (!hasRuntime(candidate.home)) continue;
+                const QString executable = xuanhub::pybridge::runtimeExecutableAt(candidate.first());
+                if (executable.isEmpty()) continue;
                 setPyAvailable(true);
-                setPyExecutable(pythonExecutableAt(candidate.home));
-                qDebug() << "[PyBridge] Python worker runtime" << candidate.source << "->"
+                setPyExecutable(executable);
+                qDebug() << "[PyBridge] Python worker runtime" << candidate.second << "->"
                          << pyExecutable();
                 break;
             }

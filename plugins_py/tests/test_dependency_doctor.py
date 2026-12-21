@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import os
 import platform
 import struct
 import unittest
@@ -17,6 +18,21 @@ class _Distribution:
 
 
 class DependencyDoctorTests(unittest.TestCase):
+    def test_machine_reads_architecture_without_wmi(self) -> None:
+        # 环境变量齐全时不触发 WMI 查询；非原生进程由 ARCHITEW6432 报告原生架构。
+        with mock.patch.dict(os.environ, {"PROCESSOR_ARCHITECTURE": "x86",
+                                           "PROCESSOR_ARCHITEW6432": "ARM64"}):
+            self.assertEqual(dependency_doctor._machine(), "ARM64")
+        with mock.patch.dict(os.environ, {"PROCESSOR_ARCHITECTURE": "AMD64"}):
+            os.environ.pop("PROCESSOR_ARCHITEW6432", None)
+            self.assertEqual(dependency_doctor._machine(), "AMD64")
+        # 环境变量缺失时仍回落到 platform.machine()。
+        with mock.patch.dict(os.environ, {"PROCESSOR_ARCHITECTURE": "", "PROCESSOR_ARCHITEW6432": ""}):
+            with mock.patch.object(dependency_doctor.platform, "machine",
+                                   return_value="fallback") as machine:
+                self.assertEqual(dependency_doctor._machine(), "fallback")
+                machine.assert_called_once_with()
+
     def test_reports_runtime_and_missing_package(self) -> None:
         result = dependency_doctor.diagnose({
             "version": ">=3.12,<4.0",

@@ -834,6 +834,7 @@ if(Python_Interpreter_FOUND)
     set_target_properties(xuanhub_plugin_manager_tests PROPERTIES AUTOMOC ON)
     target_include_directories(xuanhub_plugin_manager_tests PRIVATE
         ${CMAKE_SOURCE_DIR}/app/src
+        ${CMAKE_SOURCE_DIR}/plugins/pybridge
     )
     target_link_libraries(xuanhub_plugin_manager_tests PRIVATE
         barplugin

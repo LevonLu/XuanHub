@@ -6,6 +6,7 @@
 #include "PluginChangeSet.h"
 #include "PluginManifest.h"
 #include "PluginRuntime.h"
+#include "PythonRuntimeProbe.h"
 #include "barplugin/IBarPlugin2.h"
 #include "barplugin/EventBus.h"
 
@@ -160,6 +161,53 @@ private Q_SLOTS:
         QVERIFY(manager.stopOne(menu.id));
         QVERIFY(oldVm.isNull());
         QCoreApplication::processEvents();
+    }
+
+    void pythonRuntimeRequiresMatchingStdlibFile_data() {
+        QTest::addColumn<QStringList>("files");
+        QTest::addColumn<QStringList>("directories");
+        QTest::addColumn<QString>("executable");
+        const QString python = QStringLiteral("python.exe");
+        const QString python3 = QStringLiteral("python3.exe");
+        const QString dll = QStringLiteral("python313.dll");
+        const QString archive = QStringLiteral("python313.zip");
+        const QString wrongArchive = QStringLiteral("python312.zip");
+        const QString os = QStringLiteral("Lib/os.py");
+
+        QTest::newRow("matching-archive") << QStringList{python, dll, archive}
+            << QStringList{} << python;
+        QTest::newRow("wrong-archive-version") << QStringList{python, dll, wrongArchive}
+            << QStringList{} << QString{};
+        QTest::newRow("archive-directory") << QStringList{python, dll, wrongArchive}
+            << QStringList{archive} << QString{};
+        QTest::newRow("loose-stdlib") << QStringList{python3, dll, os, wrongArchive}
+            << QStringList{} << python3;
+        QTest::newRow("os-py-directory") << QStringList{python, dll}
+            << QStringList{os} << QString{};
+        QTest::newRow("unsupported-version")
+            << QStringList{python, QStringLiteral("python311.dll"), QStringLiteral("python311.zip")}
+            << QStringList{} << QString{};
+        QTest::newRow("executable-directory") << QStringList{dll, archive}
+            << QStringList{python} << QString{};
+    }
+
+    void pythonRuntimeRequiresMatchingStdlibFile() {
+        QFETCH(QStringList, files);
+        QFETCH(QStringList, directories);
+        QFETCH(QString, executable);
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const QDir runtime(temporary.path());
+        // 候选判定只检查文件地标，测试用空文件即可，无需启动 Python。
+        for (const QString& name : directories)
+            QVERIFY(runtime.mkpath(name));
+        for (const QString& name : files) {
+            QFile file(runtime.filePath(name));
+            QVERIFY(runtime.mkpath(QFileInfo(file).absolutePath()));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        const QString expected = executable.isEmpty() ? QString() : runtime.absoluteFilePath(executable);
+        QCOMPARE(xuanhub::pybridge::runtimeExecutableAt(runtime.path()), expected);
     }
 
     void pythonHostConfigUpdatePreservesRunningChild() {
